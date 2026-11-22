@@ -67,6 +67,10 @@
             <input class="field" id="titular" required maxlength="200" placeholder="Nome do titular">
           </div>
           <div>
+            <label class="field-label" for="numeroConta">Número da conta</label>
+            <input class="field" id="numeroConta" type="text" required maxlength="100" placeholder="Ex.: 000000001" autocomplete="off">
+          </div>
+          <div>
             <label class="field-label" for="periodo">Período</label>
             <input class="field" id="periodo" required placeholder="2026-10-01 a 2026-10-31">
           </div>
@@ -78,7 +82,7 @@
             </div>
           </div>
         </div>
-        <p class="muted-note mt-3">O <code>issuedAt</code> é criado pela API. Os campos <code>contaHash</code>, <code>saldoFinal</code> textual e <code>transactionsHash</code> pertenciam ao formulário anterior e não são enviados pelo DTO Tipo B actual.</p>
+        <p class="muted-note mt-3">O <code>issuedAt</code> é criado pela API e <code>numeroConta</code> é autenticado no CBOR. O QR JSON é apenas para comparação de capacidade.</p>
       </section>
 
       <section class="card">
@@ -91,7 +95,21 @@
         </div>
         <div id="transactions" class="space-y-3"></div>
         <p id="txCount" class="text-xs text-slate-500 mt-3"></p>
+        <div class="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-3">
+          <label class="field-label" for="txTestAmount">Gerar movimentos fictícios para ensaios de capacidade</label>
+          <div class="flex flex-wrap gap-2 items-center">
+            <input id="txTestAmount" type="number" min="1" max="200" step="1" value="30" class="field" style="width:110px" aria-label="Quantidade de movimentos fictícios">
+            <button type="button" id="populateTxBtn" class="bg-white border border-blue-300 text-blue-800 text-sm font-bold px-4 py-2 rounded-xl">Gerar movimentos</button>
+          </div>
+          <p class="muted-note mt-2">Substitui a lista actual por movimentos fictícios. Por exemplo, experimenta 10, 30, 50 ou 100 movimentos e usa «Gerar QR JSON de teste» para medir o tamanho sem blockchain.</p>
+        </div>
       </section>
+      <section class="card" style="border:1px solid #93c5fd; background:#eff6ff; margin:1rem 0">
+        <h2 class="font-bold text-sm text-blue-900">Experiência local — QR com JSON</h2>
+        <p class="muted-note mt-2">Permite testar um QR Code contendo JSON textual, sem enviar a chave privada, sem consultar a API e sem ancoragem. Utiliza uma assinatura fictícia do mesmo comprimento apenas para estimar a ocupação. <strong>Não é um extracto autenticado.</strong></p>
+        <button type="button" id="previewJsonBtn" class="mt-3 border border-blue-300 bg-white text-blue-800 text-sm font-bold px-4 py-2.5 rounded-xl">Gerar QR JSON de teste (sem blockchain)</button>
+      </section>
+
 
       <button type="submit" id="submitBtn" class="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-blue-500/20 flex items-center justify-center gap-2">
         <span id="btnText">Emitir Tipo B e ancorar na blockchain</span>
@@ -113,6 +131,18 @@
     <section id="resultCard" class="hidden mt-8 border border-emerald-200 bg-emerald-50/30 rounded-2xl p-4 sm:p-6">
       <h2 id="resultHeading" class="text-lg font-bold text-emerald-800 mb-2">✓ Extrato Tipo B ancorado no Besu</h2>
       <p id="resultDescription" class="muted-note mb-5">O QR abaixo contém os bytes do envelope CBOR: metadados, payload ZLIB e assinatura ECDSA. Não contém a string Base64.</p>
+      <!-- Modo experimental: não altera a assinatura/ancoragem CBOR -->
+      <div class="card bg-blue-50/60 border-blue-200 mb-5" style="margin: 1rem 0">
+        <label class="field-label" for="qrFormat">Formato do QR Code apresentado</label>
+        <select id="qrFormat" class="field">
+          <option value="cbor">CBOR binário certificado — verificável na PWA</option>
+          <option value="json">JSON textual — ensaio de capacidade</option>
+        </select>
+        <p id="qrJsonSizes" class="muted-note mt-2"></p>
+        <p class="muted-note mt-2">A assinatura e a ancoragem do extracto são calculadas sobre CBOR, não sobre JSON. O QR JSON serve para comparar capacidade e legibilidade e <strong>não é verificável pela PWA actual</strong>.</p>
+        <button id="downloadJsonQrBtn" type="button" disabled class="mt-2 border border-slate-300 bg-white px-3 py-2 rounded-lg text-xs font-bold">Guardar JSON do QR</button>
+      </div>
+
       <div class="grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-5 items-start">
         <div class="card text-center">
           <div id="qrcode" class="bg-white p-2 rounded-lg flex items-center justify-center min-h-44">
@@ -214,7 +244,7 @@
       return value;
     }
 
-    function makePayload() {
+    function makePayload(includePrivateKey = true) {
       const rows = Array.from(document.querySelectorAll('.transaction-row'));
       if (rows.length === 0) throw new Error('Adiciona pelo menos uma transacção.');
       const transactions = rows.map((row, index) => {
@@ -234,13 +264,14 @@
         };
       });
       const privateKey = $('privateKey').value.trim();
-      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(privateKey)) {
+      if (includePrivateKey && !/^(0x)?[0-9a-fA-F]{64}$/.test(privateKey)) {
         throw new Error('A chave privada de teste deve conter 64 algarismos hexadecimais, com prefixo 0x opcional.');
       }
       return {
-        privateKey,
+        ...(includePrivateKey ? {privateKey} : {}),
         banco: $('banco').value.trim(),
         titular: $('titular').value.trim(),
+        numeroConta: $('numeroConta').value.trim(),
         parteInteiraDoSaldoFinal: readNonnegativeInt('saldoInteiro', 'Saldo final, parte inteira'),
         parteDeCentavosDoSaldoFinal: readNonnegativeInt('saldoCentavos', 'Saldo final, centavos', 99),
         periodo: $('periodo').value.trim(),
@@ -316,6 +347,7 @@
     function fillTestData() {
       $('banco').value = 'BCI';
       $('titular').value = 'Cliente de Teste';
+      $('numeroConta').value = '000000001';
       $('periodo').value = '2026-10-01 a 2026-10-31';
       $('saldoInteiro').value = 3500;
       $('saldoCentavos').value = 50;
@@ -332,6 +364,28 @@
     });
     $('addTxBtn').addEventListener('click', () => makeTransaction());
     $('fillTestBtn').addEventListener('click', fillTestData);
+    $('populateTxBtn').addEventListener('click', () => {
+      clearError();
+      const count = Number($('txTestAmount').value);
+      if (!Number.isInteger(count) || count < 1 || count > 200) {
+        showError('Escolhe uma quantidade inteira entre 1 e 200.');
+        return;
+      }
+      $('transactions').replaceChildren();
+      const descricoes = [
+        'TRANSFERENCIA RECEBIDA', 'PAGAMENTO POS SUPERMERCADO',
+        'LEVANTAMENTO ATM', 'PAGAMENTO DE SERVICOS'
+      ];
+      for (let i = 0; i < count; i++) {
+        makeTransaction({
+          data: '2026-10-' + String(1 + i % 28).padStart(2, '0'),
+          parteInteiraDoValor: 100 + i % 500,
+          parteDeCentavosDoValor: i % 100,
+          tipoMovimento: i % 3 === 0 ? 'C' : 'D',
+          descricao: descricoes[i % descricoes.length]
+        });
+      }
+    });
 
     $('copyBase64Btn').addEventListener('click', async () => {
       try {
@@ -343,7 +397,7 @@
     $('downloadQrBtn').addEventListener('click', () => {
       if (!qrAvailable) return;
       $('qrCanvas').toBlob(blob => {
-        if (blob) downloadBlob(blob, 'extrato_tipo_b_qr.png');
+        if (blob) downloadBlob(blob, 'extrato_tipo_b_' + jsonQrMode + '_qr.png');
         else showError('Não foi possível gerar o PNG.');
       }, 'image/png');
     });
@@ -363,6 +417,7 @@
         const bytes = decodeBase64ToBytes(pastedBase64);
         if (bytes.length === 0) throw new Error('O envelope não contém bytes.');
         envelopeBytes = bytes;
+        limparJsonComparativo();
         lastBase64 = pastedBase64;
         qrAvailable = false;
         $('downloadQrBtn').disabled = true;
@@ -440,6 +495,7 @@
         const preview = {...payload};
         delete preview.privateKey;
         $('outRequest').textContent = JSON.stringify(preview, null, 2);
+        prepararJsonComparativo(payload, data, 'B');
         $('resultHeading').textContent = '✓ Extrato Tipo B ancorado no Besu';
         $('resultDescription').textContent = 'O QR abaixo contém os bytes do envelope CBOR: metadados, payload ZLIB e assinatura ECDSA. Não contém a string Base64.';
         $('resultCard').classList.remove('hidden');
@@ -465,5 +521,177 @@
     });
     makeTransaction();
   </script>
+
+  <!-- INICIO_MODO_QR_JSON_EXPERIMENTAL -->
+  <script>
+    'use strict';
+    let jsonQrText = null;
+    let jsonQrMode = 'cbor';
+
+    function buildJsonQrData(pedido, resposta, tipo) {
+      const base = {
+        versaoProtocolo: 1,
+        tipoPayload: tipo,
+        versaoEsquemaPayload: 1,
+        banco: pedido.banco,
+        titular: pedido.titular,
+        numeroConta: pedido.numeroConta
+      };
+      if (tipo === 'A') {
+        base.periodo = pedido.periodo;
+        base.parteInteiraDoSaldoFinal = pedido.parteInteiraDoSaldoFinal;
+        base.parteDeCentavosDoSaldoFinal = pedido.parteDeCentavosDoSaldoFinal;
+        base.issuedAt = resposta.issuedAt;
+        base.transactionsHash = pedido.transactionsHash ?? null;
+      } else {
+        base.parteInteiraDoSaldoFinal = pedido.parteInteiraDoSaldoFinal;
+        base.parteDeCentavosDoSaldoFinal = pedido.parteDeCentavosDoSaldoFinal;
+        base.issuedAt = resposta.issuedAt;
+        base.periodo = pedido.periodo;
+        base.transactions = pedido.transactions;
+      }
+      base.assinaturaBanco = resposta.assinaturaBanco;
+      return JSON.stringify(base);
+    }
+
+    function actualizarComparacaoJson() {
+      const cborSize = envelopeBytes ? envelopeBytes.length : null;
+      const jsonSize = jsonQrText ? new TextEncoder().encode(jsonQrText).length : null;
+      const parts = [];
+      if (cborSize !== null) parts.push('CBOR certificado: ' + cborSize + ' bytes');
+      if (jsonSize !== null) parts.push('JSON textual: ' + jsonSize + ' bytes UTF-8');
+      if (cborSize !== null && jsonSize !== null && jsonSize > 0) {
+        parts.push('CBOR' + (document.querySelector('#anchorForm')?.querySelector('#transactions') ? ' + ZLIB' : '') +
+          ' ocupa ' + (100 * cborSize / jsonSize).toFixed(1) + '% dos bytes do JSON');
+      }
+      document.getElementById('qrJsonSizes').textContent = parts.join(' | ') || 'Emite ou simula um extracto para comparar.';
+      document.getElementById('downloadJsonQrBtn').disabled = jsonSize === null;
+      document.querySelector('#qrFormat option[value="cbor"]').disabled = cborSize === null;
+      document.querySelector('#qrFormat option[value="json"]').disabled = jsonSize === null;
+    }
+
+    function prepararJsonComparativo(pedido, resposta, tipo) {
+      if (typeof resposta.assinaturaBanco !== 'string' || !resposta.assinaturaBanco) {
+        throw new Error('A API não devolveu assinaturaBanco para construir o JSON de ensaio.');
+      }
+      jsonQrText = buildJsonQrData(pedido, resposta, tipo);
+      jsonQrMode = 'cbor';
+      document.getElementById('qrFormat').value = 'cbor';
+      actualizarComparacaoJson();
+    }
+
+    function limparJsonComparativo() {
+      jsonQrText = null;
+      jsonQrMode = 'cbor';
+      document.getElementById('qrFormat').value = 'cbor';
+      actualizarComparacaoJson();
+    }
+
+    async function mostrarFormatoQr() {
+      jsonQrMode = document.getElementById('qrFormat').value;
+      if (jsonQrMode === 'json') {
+        document.getElementById('resultHeading').textContent = 'QR JSON para comparação — NÃO AUTENTICADO';
+        document.getElementById('resultDescription').textContent = envelopeBytes
+          ? 'Este QR contém JSON textual construído a partir da mesma emissão. O hash e a assinatura da API pertencem ao CBOR certificado, e NÃO autenticam o JSON.'
+          : 'Este QR contém JSON com assinatura fictícia apenas para o ensaio de capacidade. Não existe assinatura real nem ancoragem.';
+      } else {
+        document.getElementById('resultHeading').textContent = '✓ Extracto Tipo B ancorado no Besu';
+        document.getElementById('resultDescription').textContent = 'O QR contém o envelope CBOR binário certificado, verificável pela PWA actual.';
+      }
+      qrAvailable = false;
+      document.getElementById('downloadQrBtn').disabled = true;
+      document.getElementById('qrCanvas').classList.add('hidden');
+      document.getElementById('qrPlaceholder').classList.remove('hidden');
+      document.getElementById('qrPlaceholder').textContent = 'A gerar QR…';
+      document.getElementById('qrStatus').textContent = '';
+      if (jsonQrMode === 'cbor') {
+        if (!envelopeBytes) throw new Error('Não existe envelope CBOR nesta simulação local.');
+        await drawBinaryQr(envelopeBytes);
+        return;
+      }
+      if (!jsonQrText) throw new Error('Ainda não existe JSON para gerar o QR.');
+      const bytes = new TextEncoder().encode(jsonQrText);
+      if (bytes.length > QR_LIMIT_M_BYTES) {
+        const msg = 'JSON com ' + bytes.length + ' bytes excede a capacidade teórica do QR Code convencional em modo Byte/ECC M (' + QR_LIMIT_M_BYTES + ' bytes). Reduz o número de transacções ou usa CBOR.';
+        document.getElementById('qrStatus').textContent = msg;
+        throw new Error(msg);
+      }
+      const QR = await ensureQrLibrary();
+      const canvas = document.getElementById('qrCanvas');
+      try {
+        await QR.toCanvas(canvas, [{data: Uint8ClampedArray.from(bytes), mode: 'byte'}], {
+          errorCorrectionLevel: 'M', margin: 4, scale: 6,
+          color: {dark: '#0f172aff', light: '#ffffffff'}
+        });
+      } catch (err) {
+        document.getElementById('qrStatus').textContent = 'Não foi possível representar o QR JSON: ' + err.message;
+        throw err;
+      }
+      canvas.classList.remove('hidden');
+      document.getElementById('qrPlaceholder').classList.add('hidden');
+      qrAvailable = true;
+      document.getElementById('downloadQrBtn').disabled = false;
+      document.getElementById('qrStatus').textContent =
+        'QR JSON UTF-8: ' + bytes.length + ' bytes · modo Byte · ECC M. Apenas para testes, não autenticável pela PWA.';
+    }
+
+    document.getElementById('qrFormat').addEventListener('change', async () => {
+      clearError();
+      try { await mostrarFormatoQr(); }
+      catch (err) {
+        qrAvailable = false;
+        document.getElementById('qrCanvas').classList.add('hidden');
+        document.getElementById('qrPlaceholder').classList.remove('hidden');
+        document.getElementById('qrPlaceholder').textContent = 'QR não gerado';
+        showError(err.message);
+      }
+    });
+
+    document.getElementById('downloadJsonQrBtn').addEventListener('click', () => {
+      if (!jsonQrText) return;
+      const tipo = document.getElementById('anchorForm').querySelector('#transactions') ? 'b' : 'a';
+      downloadBlob(new Blob([jsonQrText], {type: 'application/json;charset=utf-8'}),
+        'extrato_tipo_' + tipo + '_qr_teste.json');
+    });
+
+    document.getElementById('previewJsonBtn').addEventListener('click', async () => {
+      clearError();
+      const btn = document.getElementById('previewJsonBtn');
+      btn.disabled = true;
+      try {
+        const tipo = document.getElementById('anchorForm').querySelector('#transactions') ? 'B' : 'A';
+        const pedido = tipo === 'B' ? makePayload(false) : readPayload(false);
+        const resposta = {issuedAt: new Date().toISOString(), assinaturaBanco: '0x' + '0'.repeat(130)};
+        jsonQrText = buildJsonQrData(pedido, resposta, tipo);
+        envelopeBytes = null;
+        lastBase64 = '';
+        jsonQrMode = 'json';
+        document.getElementById('qrFormat').value = 'json';
+        document.getElementById('resultHeading').textContent = 'Ensaio de QR JSON — NÃO AUTENTICADO';
+        document.getElementById('resultDescription').textContent =
+          'QR JSON gerado localmente, com assinatura fictícia apenas para medir a capacidade. Sem API, sem assinatura real e sem ancoragem.';
+        document.getElementById('outDocumentHash').textContent = 'Não existe — ensaio local';
+        document.getElementById('outTxHash').textContent = 'Não existe — sem blockchain';
+        document.getElementById('outSignerAddress').textContent = 'Sem assinatura real';
+        document.getElementById('outIssuedAt').textContent = resposta.issuedAt;
+        document.getElementById('outQrLength').textContent = 'JSON: ' + new TextEncoder().encode(jsonQrText).length + ' bytes';
+        document.getElementById('outBase64').textContent = 'Nenhum envelope CBOR nesta simulação.';
+        const tipoB = tipo === 'B';
+        const preview = {...pedido};
+        delete preview.privateKey;
+        document.getElementById(tipoB ? 'outRequest' : 'outPayloadPreview').textContent = JSON.stringify(preview, null, 2);
+        document.getElementById('downloadCborBtn').disabled = true;
+        document.getElementById('copyBase64Btn').disabled = true;
+        actualizarComparacaoJson();
+        document.getElementById('resultCard').classList.remove('hidden');
+        await mostrarFormatoQr();
+        document.getElementById('resultCard').scrollIntoView({behavior:'smooth', block:'start'});
+      } catch (err) { showError('Teste de JSON: ' + err.message); }
+      finally { btn.disabled = false; }
+    });
+    actualizarComparacaoJson();
+  </script>
+  <!-- FIM_MODO_QR_JSON_EXPERIMENTAL -->
+
 </body>
 </html>
