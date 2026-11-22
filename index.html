@@ -18,6 +18,19 @@
     .tabular { font-variant-numeric: tabular-nums; }
     #qrcode canvas { display:block; max-width:100%; height:auto; margin-inline:auto; image-rendering:pixelated; }
     .muted-note { font-size:.76rem; color:#64748b; }
+    /* Painel independente: o comprimento da página não cresce com o histórico. */
+    .tx-scroll-panel {
+      height: 420px;
+      max-height: 55vh;
+      min-height: 260px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      scrollbar-gutter: stable;
+      padding-right: 0.35rem;
+    }
+    .tx-scroll-panel:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    @media (max-width: 640px) { .tx-scroll-panel { height: 340px; min-height: 260px; } }
   </style>
 </head>
 <body class="bg-custom-gradient min-h-screen flex items-start justify-center p-4 sm:p-7 text-slate-800 font-sans">
@@ -93,15 +106,18 @@
           </div>
           <button type="button" id="addTxBtn" class="bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs px-3 py-2 rounded-xl">+ Adicionar transacção</button>
         </div>
-        <div id="transactions" class="space-y-3"></div>
-        <p id="txCount" class="text-xs text-slate-500 mt-3"></p>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div id="transactions" class="space-y-3 tx-scroll-panel" role="region" tabindex="0" aria-label="Histórico de movimentos, com deslocação vertical independente"></div>
+        </div>
+        <p id="txCount" class="text-xs text-slate-500 mt-3" aria-live="polite"></p>
+        <p class="muted-note mt-1">Percorre os movimentos dentro do painel com o rato, o dedo ou as teclas de navegação. Os botões de emissão continuam fora da área deslocável.</p>
         <div class="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-3">
           <label class="field-label" for="txTestAmount">Gerar movimentos fictícios para ensaios de capacidade</label>
           <div class="flex flex-wrap gap-2 items-center">
-            <input id="txTestAmount" type="number" min="1" max="200" step="1" value="30" class="field" style="width:110px" aria-label="Quantidade de movimentos fictícios">
+            <input id="txTestAmount" type="number" min="1" max="1000" step="1" value="30" class="field" style="width:110px" aria-label="Quantidade de movimentos fictícios">
             <button type="button" id="populateTxBtn" class="bg-white border border-blue-300 text-blue-800 text-sm font-bold px-4 py-2 rounded-xl">Gerar movimentos</button>
           </div>
-          <p class="muted-note mt-2">Substitui a lista actual por movimentos fictícios. Por exemplo, experimenta 10, 30, 50 ou 100 movimentos e usa «Gerar QR JSON de teste» para medir o tamanho sem blockchain.</p>
+          <p class="muted-note mt-2">Substitui a lista actual por movimentos fictícios. Por exemplo, experimenta 10, 50, 100, 200, 500 ou 1000 movimentos e usa «Gerar QR JSON de teste» para medir o tamanho sem blockchain.</p>
         </div>
       </section>
       <section class="card" style="border:1px solid #93c5fd; background:#eff6ff; margin:1rem 0">
@@ -193,7 +209,7 @@
       $('errorBox').classList.add('hidden');
     }
 
-    function makeTransaction(data = {}) {
+    function makeTransaction(data = {}, target = $('transactions'), deferRefresh = false) {
       const row = document.createElement('div');
       row.className = 'transaction-row bg-slate-50 border border-slate-200 rounded-xl p-3';
       row.innerHTML = `
@@ -217,8 +233,8 @@
         row.remove();
         refreshTxCount();
       });
-      $('transactions').appendChild(row);
-      refreshTxCount();
+      target.appendChild(row);
+      if (!deferRefresh) refreshTxCount();
     }
 
     function refreshTxCount() {
@@ -364,26 +380,52 @@
     });
     $('addTxBtn').addEventListener('click', () => makeTransaction());
     $('fillTestBtn').addEventListener('click', fillTestData);
-    $('populateTxBtn').addEventListener('click', () => {
+    $('populateTxBtn').addEventListener('click', async () => {
       clearError();
       const count = Number($('txTestAmount').value);
-      if (!Number.isInteger(count) || count < 1 || count > 200) {
-        showError('Escolhe uma quantidade inteira entre 1 e 200.');
+      if (!Number.isInteger(count) || count < 1 || count > 1000) {
+        showError('Escolhe uma quantidade inteira entre 1 e 1000.');
         return;
       }
-      $('transactions').replaceChildren();
-      const descricoes = [
-        'TRANSFERENCIA RECEBIDA', 'PAGAMENTO POS SUPERMERCADO',
-        'LEVANTAMENTO ATM', 'PAGAMENTO DE SERVICOS'
-      ];
-      for (let i = 0; i < count; i++) {
-        makeTransaction({
-          data: '2026-10-' + String(1 + i % 28).padStart(2, '0'),
-          parteInteiraDoValor: 100 + i % 500,
-          parteDeCentavosDoValor: i % 100,
-          tipoMovimento: i % 3 === 0 ? 'C' : 'D',
-          descricao: descricoes[i % descricoes.length]
-        });
+      const button = $('populateTxBtn');
+      button.disabled = true;
+      button.textContent = 'A gerar movimentos…';
+      const panel = $('transactions');
+      panel.replaceChildren();
+      try {
+        const descricoes = [
+          'TRANSFERENCIA RECEBIDA', 'PAGAMENTO POS SUPERMERCADO',
+          'LEVANTAMENTO ATM', 'PAGAMENTO DE SERVICOS'
+        ];
+        // Inserção por lotes para evitar o custo de renumerar a lista
+        // a cada movimento e permitir actualizar a interface entre lotes.
+        const lote = 100;
+        for (let start = 0; start < count; start += lote) {
+          const fragment = document.createDocumentFragment();
+          const end = Math.min(start + lote, count);
+          for (let i = start; i < end; i++) {
+            makeTransaction({
+              data: '2026-10-' + String(1 + i % 28).padStart(2, '0'),
+              parteInteiraDoValor: 100 + i % 500,
+              parteDeCentavosDoValor: i % 100,
+              tipoMovimento: i % 3 === 0 ? 'C' : 'D',
+              descricao: descricoes[i % descricoes.length]
+            }, fragment, true);
+            // Numerar o movimento uma única vez; no fim a remoção
+            // continua a actualizar a numeração pelo método habitual.
+            fragment.lastElementChild.querySelector('.txTitle').textContent = `Movimento ${i + 1}`;
+          }
+          panel.appendChild(fragment);
+          $('txCount').textContent = `${end} de ${count} movimento(s) gerado(s)…`;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        refreshTxCount();
+        panel.scrollTop = 0;
+      } catch (err) {
+        showError('Não foi possível gerar os movimentos: ' + err.message);
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Gerar movimentos';
       }
     });
 
